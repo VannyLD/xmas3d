@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="EN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Dev Max Tools</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000000; font-family: 'Times New Roman', serif; touch-action: none; }
+        #canvas-container { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1; }
+        
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 10; pointer-events: none;
+            display: flex; flex-direction: column; 
+            align-items: center; justify-content: flex-start;
+            padding-top: 10vh; 
+        }
+        
+        .ui-hidden { opacity: 0; pointer-events: none !important; }
+
+        h1 { 
+            color: #fceea7; 
+            font-size: clamp(24px, 6vw, 50px); 
+            margin: 0; font-weight: 400; 
+            letter-spacing: 4px; 
+            text-shadow: 0 0 50px rgba(252, 238, 167, 0.6); 
+            background: linear-gradient(to bottom, #fff, #eebb66);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+            background-clip: text;
+            font-family: 'Cinzel', 'Times New Roman', serif; opacity: 0.9;
+            text-align: center; width: 90%;
+        }
+
+        .upload-wrapper {
+            margin-top: 30px; pointer-events: auto; text-align: center;
+            transition: opacity 0.5s ease;
+        }
+        
+        .upload-btn {
+            background: rgba(20, 20, 20, 0.8); 
+            border: 1px solid rgba(212, 175, 55, 0.6); 
+            color: #d4af37; 
+            padding: 15px 40px; 
+            cursor: pointer; text-transform: uppercase; letter-spacing: 3px; font-size: 14px; 
+            border-radius: 30px; transition: all 0.3s; display: inline-block;
+            backdrop-filter: blur(10px); box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+        .upload-btn:active { transform: scale(0.95); } 
+        .upload-btn:hover { background: #d4af37; color: #000; box-shadow: 0 0 25px rgba(212, 175, 55, 0.6); }
+        
+        .hint-text { 
+            color: rgba(255, 255, 255, 0.4); 
+            font-size: 10px; margin-top: 15px; 
+            letter-spacing: 1px; text-transform: uppercase;
+        }
+        #file-input { display: none; }
+    </style>
+    
+    <style>@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap');</style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <div id="ui-layer">
+        <h1>MERRY CHRISTMAS</h1>
+        <div class="upload-wrapper">
+            <label class="upload-btn">
+                SELECT MEDIA (IMG/MP4)
+                <input type="file" id="file-input" multiple accept="image/*,video/mp4,video/quicktime">
+            </label>
+            <div class="hint-text">TAP TO HIDE UI</div>
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'; 
+
+        const isMobile = window.innerWidth < 768;
+
+        const CONFIG = {
+            colors: { bg: 0x000000, champagneGold: 0xffd966, deepGreen: 0x03180a, accentRed: 0x990000 },
+            particles: { 
+                count: isMobile ? 800 : 1500,     
+                dustCount: isMobile ? 800 : 2000, 
+                treeHeight: 24, treeRadius: 8 
+            },
+            // Adjusted camera for panoramic view
+            camera: { z: isMobile ? 95 : 70 } 
+        };
+
+        const STATE = {
+            mode: 'TREE',
+            targets: [null, null, null], 
+            photoIndex: 0, 
+            heroSlot: 0, 
+        };
+
+        let scene, camera, renderer, composer, mainGroup; 
+        let clock = new THREE.Clock();
+        let particleSystem = []; 
+        let photoParticles = []; 
+        let caneTexture; 
+
+        function init() {
+            initThree();
+            setupEnvironment(); 
+            setupLights();
+            createTextures();
+            createParticles(); 
+            createDust();     
+            setupPostProcessing();
+            setupEvents();
+            
+            startSmartCycle();
+            animate();
+        }
+
+        function initThree() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(CONFIG.colors.bg);
+            scene.fog = new THREE.FogExp2(CONFIG.colors.bg, 0.01); 
+
+            camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 2, CONFIG.camera.z); 
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.toneMapping = THREE.ReinhardToneMapping; 
+            renderer.toneMappingExposure = 2.2; 
+            container.appendChild(renderer.domElement);
+
+            mainGroup = new THREE.Group();
+            scene.add(mainGroup);
+        }
+
+        function setupEnvironment() {
+            const pmremGenerator = new THREE.PMREMGenerator(renderer);
+            scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+        }
+
+        function setupLights() {
+            const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambient);
+            
+            const innerLight = new THREE.PointLight(0xffaa00, 2, 20);
+            innerLight.position.set(0, 5, 0);
+            mainGroup.add(innerLight);
+            
+            // Panoramic Lighting
+            const spotCenter = new THREE.SpotLight(0xffeebb, 1200);
+            spotCenter.position.set(0, 40, 40);
+            scene.add(spotCenter);
+
+            const spotLeft = new THREE.SpotLight(0xffaa00, 800);
+            spotLeft.position.set(-50, 10, 30);
+            scene.add(spotLeft);
+
+            const spotRight = new THREE.SpotLight(0xccccff, 800);
+            spotRight.position.set(50, 10, 30);
+            scene.add(spotRight);
+            
+            const fill = new THREE.DirectionalLight(0xffeebb, 0.5);
+            fill.position.set(0, 0, 50);
+            scene.add(fill);
+        }
+
+        function setupPostProcessing() {
+            const renderScene = new RenderPass(scene, camera);
+            const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+            bloomPass.threshold = 0.7; 
+            bloomPass.strength = isMobile ? 0.35 : 0.45; 
+            bloomPass.radius = isMobile ? 0.2 : 0.4;
+            
+            composer = new EffectComposer(renderer);
+            composer.addPass(renderScene);
+            composer.addPass(bloomPass);
+        }
+
+        function startSmartCycle() {
+            STATE.mode = 'TREE';
+            setTimeout(() => {
+                STATE.mode = 'SCATTER';
+                setTimeout(() => {
+                    if (photoParticles.length > 0) {
+                        STATE.mode = 'FOCUS';
+                        
+                        // Random Hero Slot (0, 1, or 2)
+                        STATE.heroSlot = Math.floor(Math.random() * 3); 
+
+                        // Select 3 items
+                        STATE.targets = [null, null, null];
+                        let activeItems = [];
+                        for(let i=0; i<3; i++) {
+                            if (photoParticles.length > 0) {
+                                if (STATE.photoIndex >= photoParticles.length) STATE.photoIndex = 0;
+                                const item = photoParticles[STATE.photoIndex];
+                                STATE.targets[i] = item.mesh;
+                                activeItems.push(item);
+                                STATE.photoIndex++;
+                            }
+                        }
+
+                        // Duration Logic
+                        let maxDuration = 6.0; 
+                        activeItems.forEach(item => {
+                            if (item.videoElement) {
+                                item.videoElement.currentTime = 0;
+                                item.videoElement.play();
+                                const d = item.videoElement.duration;
+                                if (d && !isNaN(d) && d > maxDuration) maxDuration = d;
+                            }
+                        });
+
+                        setTimeout(startSmartCycle, (maxDuration + 1) * 1000);
+
+                    } else {
+                        STATE.mode = 'TREE';
+                        setTimeout(startSmartCycle, 5000);
+                    }
+                }, 800); 
+            }, 2500); 
+        }
+
+        class Particle {
+            constructor(mesh, type, isDust = false, videoEl = null) {
+                this.mesh = mesh;
+                this.type = type;
+                this.isDust = isDust;
+                this.videoElement = videoEl; 
+                this.originalScale = mesh.scale.clone();
+                this.posTree = new THREE.Vector3();
+                this.posScatter = new THREE.Vector3();
+                this.baseScale = mesh.scale.x; 
+
+                const speedMult = (type === 'PHOTO') ? 0.3 : 2.0;
+                this.spinSpeed = new THREE.Vector3(
+                    (Math.random() - 0.5) * speedMult,
+                    (Math.random() - 0.5) * speedMult,
+                    (Math.random() - 0.5) * speedMult
+                );
+                this.calculatePositions();
+            }
+
+            calculatePositions() {
+                const h = CONFIG.particles.treeHeight;
+                const halfH = h / 2;
+                let t = Math.random(); t = Math.pow(t, 0.8); 
+                const y = (t * h) - halfH;
+                let rMax = CONFIG.particles.treeRadius * (1.0 - t); if (rMax < 0.5) rMax = 0.5;
+                const angle = t * 50 * Math.PI + Math.random() * Math.PI; 
+                const r = rMax * (0.8 + Math.random() * 0.4); 
+                this.posTree.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
+
+                let rScatter = this.isDust ? (12 + Math.random()*20) : (8 + Math.random()*12);
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                this.posScatter.set(
+                    rScatter * Math.sin(phi) * Math.cos(theta),
+                    rScatter * Math.sin(phi) * Math.sin(theta),
+                    rScatter * Math.cos(phi)
+                );
+            }
+
+            update(dt, mode, targets) {
+                let target = this.posTree;
+                
+                let slotIndex = -1; 
+                if (targets[0] === this.mesh) slotIndex = 0; 
+                else if (targets[1] === this.mesh) slotIndex = 1; 
+                else if (targets[2] === this.mesh) slotIndex = 2; 
+
+                if (mode === 'SCATTER') target = this.posScatter;
+                else if (mode === 'FOCUS') {
+                    if (slotIndex !== -1) {
+                        // --- ULTRA-WIDE LAYOUT LOGIC ---
+                        
+                        // Default Positions (Far Back)
+                        let xPos = 0, yPos = 0, zPos = 20;
+
+                        // Identify Roles based on Hero Slot
+                        const isHero = (slotIndex === STATE.heroSlot);
+                        
+                        if (isHero) {
+                            // HERO: Dead Center, Close Up
+                            xPos = 0; 
+                            yPos = 0; 
+                            zPos = isMobile ? 45 : 48; // In your face
+                        } else {
+                            // FLANKS: Push to edges
+                            // We need to decide if this specific slot goes Left or Right
+                            // Logic: 
+                            // If Hero=0: 1->Left, 2->Right
+                            // If Hero=1: 0->Left, 2->Right
+                            // If Hero=2: 0->Left, 1->Right
+                            
+                            const leftSide = (isMobile ? -9 : -16);
+                            const rightSide = (isMobile ? 9 : 16);
+
+                            if (STATE.heroSlot === 0) {
+                                if (slotIndex === 1) xPos = leftSide;
+                                if (slotIndex === 2) xPos = rightSide;
+                            }
+                            else if (STATE.heroSlot === 1) {
+                                if (slotIndex === 0) xPos = leftSide; // or right, doesn't matter, just split them
+                                if (slotIndex === 2) xPos = rightSide;
+                            }
+                            else if (STATE.heroSlot === 2) {
+                                if (slotIndex === 0) xPos = leftSide;
+                                if (slotIndex === 1) xPos = rightSide;
+                            }
+                            
+                            // Keep them vertically aligned with center
+                            yPos = 0; 
+                            zPos = 20; // Stay back so they don't block
+                        }
+
+                        const desiredWorldPos = new THREE.Vector3(xPos, yPos, zPos);
+                        const invMatrix = new THREE.Matrix4().copy(mainGroup.matrixWorld).invert();
+                        target = desiredWorldPos.applyMatrix4(invMatrix);
+                    } else {
+                        // Push stars way back
+                        target = this.posScatter.clone().multiplyScalar(1.2);
+                    }
+                }
+
+                const lerpSpeed = (mode === 'FOCUS' && slotIndex !== -1) ? 2.5 : 2.0; 
+                this.mesh.position.lerp(target, lerpSpeed * dt);
+
+                if (mode === 'SCATTER') {
+                    this.mesh.rotation.x += this.spinSpeed.x * dt;
+                    this.mesh.rotation.y += this.spinSpeed.y * dt;
+                } else if (mode === 'TREE') {
+                    this.mesh.rotation.x = THREE.MathUtils.lerp(this.mesh.rotation.x, 0, dt);
+                    this.mesh.rotation.z = THREE.MathUtils.lerp(this.mesh.rotation.z, 0, dt);
+                    this.mesh.rotation.y += 0.5 * dt; 
+                } else if (mode === 'FOCUS' && slotIndex !== -1) {
+                    this.mesh.lookAt(camera.position); 
+                    
+                    // Angle the side images inward slightly (Curved Screen Effect)
+                    if (slotIndex !== STATE.heroSlot) {
+                        // If it's on the left, rotate right slightly
+                        // Logic is handled by lookAt mostly, but we add offset
+                    }
+                    
+                    const t = clock.elapsedTime;
+                    this.mesh.rotateZ(Math.sin(t * 1.0) * 0.02); 
+                }
+                
+                // --- SCALE LOGIC ---
+                let s = 1.0;
+                if (this.isDust) {
+                    s = this.baseScale * (0.8 + 0.4 * Math.sin(clock.elapsedTime * 4 + this.mesh.id));
+                    if (mode === 'TREE') s = 0; 
+                } else if (mode === 'FOCUS' && slotIndex !== -1) {
+                    if (slotIndex === STATE.heroSlot) {
+                        // HERO SIZE (Massive)
+                        s = isMobile ? 6.0 : 14.0; 
+                    } else {
+                        // FLANK SIZE (Visible but smaller)
+                        s = isMobile ? 3.0 : 6.0;
+                    }
+                } else {
+                    s = this.baseScale;
+                }
+                
+                if (this.type === 'PHOTO') {
+                    const currentScalar = this.mesh.scale.x / this.originalScale.x; 
+                    const targetScalar = s;
+                    const newScalar = THREE.MathUtils.lerp(currentScalar, targetScalar, 5*dt);
+                    this.mesh.scale.copy(this.originalScale).multiplyScalar(newScalar);
+                } else {
+                    this.mesh.scale.lerp(new THREE.Vector3(s,s,s), 5*dt);
+                }
+            }
+        }
+
+        function createTextures() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128; canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,128,128);
+            ctx.fillStyle = '#880000'; 
+            ctx.beginPath();
+            for(let i=-128; i<256; i+=32) {
+                ctx.moveTo(i, 0); ctx.lineTo(i+32, 128); ctx.lineTo(i+16, 128); ctx.lineTo(i-16, 0);
+            }
+            ctx.fill();
+            caneTexture = new THREE.CanvasTexture(canvas);
+            caneTexture.wrapS = THREE.RepeatWrapping; caneTexture.wrapT = THREE.RepeatWrapping;
+            caneTexture.repeat.set(3, 3);
+        }
+
+        function createParticles() {
+            const sphereGeo = new THREE.SphereGeometry(0.5, isMobile ? 12 : 16, isMobile ? 12 : 16); 
+            const boxGeo = new THREE.BoxGeometry(0.55, 0.55, 0.55); 
+            const goldMat = new THREE.MeshStandardMaterial({ color: CONFIG.colors.champagneGold, metalness: 1.0, roughness: 0.1 });
+            const greenMat = new THREE.MeshStandardMaterial({ color: CONFIG.colors.deepGreen, metalness: 0.2, roughness: 0.8 });
+            const redMat = new THREE.MeshPhysicalMaterial({ color: CONFIG.colors.accentRed, metalness: 0.3, roughness: 0.2 });
+
+            for (let i = 0; i < CONFIG.particles.count; i++) {
+                const rand = Math.random();
+                let mesh, type;
+                if (rand < 0.40) { mesh = new THREE.Mesh(boxGeo, greenMat); type = 'BOX'; }
+                else if (rand < 0.80) { mesh = new THREE.Mesh(sphereGeo, goldMat); type = 'GOLD_SPHERE'; }
+                else { mesh = new THREE.Mesh(sphereGeo, redMat); type = 'RED'; }
+
+                const s = 0.4 + Math.random() * 0.5;
+                mesh.scale.set(s,s,s);
+                mesh.rotation.set(Math.random()*6, Math.random()*6, Math.random()*6);
+                mainGroup.add(mesh);
+                particleSystem.push(new Particle(mesh, type, false));
+            }
+            mainGroup.add(new THREE.Group()); 
+        }
+
+        function createDust() {
+            if(isMobile) return; 
+            const geo = new THREE.TetrahedronGeometry(0.08, 0);
+            const mat = new THREE.MeshBasicMaterial({ color: 0xffeebb, transparent: true, opacity: 0.8 });
+            for(let i=0; i<CONFIG.particles.dustCount; i++) {
+                 const mesh = new THREE.Mesh(geo, mat);
+                 mesh.scale.setScalar(0.5 + Math.random());
+                 mainGroup.add(mesh);
+                 particleSystem.push(new Particle(mesh, 'DUST', true));
+            }
+        }
+
+        function addPhotoToScene(texture, width, height, videoEl = null) {
+            const group = new THREE.Group();
+            const aspectRatio = width / height;
+            let pWidth, pHeight;
+            
+            if (aspectRatio >= 1) { 
+                pWidth = 1.2; pHeight = 1.2 / aspectRatio;
+            } else { 
+                pHeight = 1.2; pWidth = 1.2 * aspectRatio;
+            }
+
+            const borderSize = 0.1;
+            const frameGeo = new THREE.BoxGeometry(1, 1, 0.05); 
+            const frameMat = new THREE.MeshStandardMaterial({ color: CONFIG.colors.champagneGold, metalness: 1.0, roughness: 0.1 });
+            const frame = new THREE.Mesh(frameGeo, frameMat);
+            frame.scale.set(pWidth + borderSize, pHeight + borderSize, 1);
+
+            const photoGeo = new THREE.PlaneGeometry(pWidth, pHeight);
+            const photoMat = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+            const photo = new THREE.Mesh(photoGeo, photoMat);
+            photo.position.z = 0.04; 
+
+            group.add(frame);
+            group.add(photo);
+            const s = 0.8;
+            group.scale.set(s,s,s);
+            
+            mainGroup.add(group);
+            const p = new Particle(group, 'PHOTO', false, videoEl);
+            particleSystem.push(p);
+            photoParticles.push(p); 
+        }
+        
+        function handleImageUpload(e) {
+            const files = e.target.files;
+            if(!files.length) return;
+            
+            let idx = 0;
+            const processNext = () => {
+                if(idx >= files.length) return;
+                const f = files[idx];
+                
+                if (f.type.startsWith('video')) {
+                    const video = document.createElement('video');
+                    video.src = URL.createObjectURL(f);
+                    video.muted = true; video.loop = false; 
+                    video.playsInline = true;
+                    video.onloadedmetadata = () => {
+                        const texture = new THREE.VideoTexture(video);
+                        texture.colorSpace = THREE.SRGBColorSpace;
+                        addPhotoToScene(texture, video.videoWidth, video.videoHeight, video);
+                        idx++; processNext();
+                    };
+                } else {
+                    const img = new Image();
+                    const reader = new FileReader();
+                    reader.onload = (ev) => {
+                        img.src = ev.target.result;
+                        img.onload = () => {
+                            const texture = new THREE.Texture(img);
+                            texture.source.data = img; 
+                            texture.needsUpdate = true;
+                            texture.colorSpace = THREE.SRGBColorSpace;
+                            addPhotoToScene(texture, img.width, img.height, null);
+                            idx++; processNext();
+                        };
+                    }
+                    reader.readAsDataURL(f);
+                }
+            }
+            processNext();
+        }
+
+        function setupEvents() {
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                composer.setSize(window.innerWidth, window.innerHeight);
+                const isNowMobile = window.innerWidth < 768;
+                camera.position.z = isNowMobile ? 95 : 70;
+            });
+            document.getElementById('file-input').addEventListener('change', handleImageUpload);
+            
+            const hideUI = () => {
+                const controls = document.querySelector('.upload-wrapper');
+                if (controls) controls.classList.toggle('ui-hidden');
+            };
+            window.addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'h') hideUI(); });
+            document.querySelector('.hint-text').addEventListener('click', hideUI);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = clock.getDelta();
+            const elapsed = clock.getElapsedTime();
+
+            if (STATE.mode === 'FOCUS') {
+                const cinematicSweep = Math.sin(elapsed * 0.3) * 0.3; 
+                const randomTilt = Math.sin(elapsed * 1.5) * 0.05;
+                mainGroup.rotation.y += (cinematicSweep - mainGroup.rotation.y) * 2.0 * dt;
+                mainGroup.rotation.x += (randomTilt - mainGroup.rotation.x) * 2.0 * dt;
+            } else {
+                mainGroup.rotation.y += 0.3 * dt;
+                mainGroup.rotation.x = THREE.MathUtils.lerp(mainGroup.rotation.x, 0, dt);
+            }
+
+            particleSystem.forEach(p => p.update(dt, STATE.mode, STATE.targets));
+            composer.render();
+        }
+
+        init();
+    </script>
+</body>
+</html>
